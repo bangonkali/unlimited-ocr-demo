@@ -178,23 +178,18 @@ def run_ocr(
         cancelled_event.set()
         raise
     finally:
-        # Clean up: Do NOT set cancelled_event here, otherwise it triggers false cancellations on success
         sys.stdout = original_stdout
         thread.join(timeout=0.5)
 
     if cancelled_event.is_set():
         return
 
-    # Read the clean file generated natively by the model
-    full_text = _collect_output(out_dir)
-
-    # Deliver the final, clean, complete payload
+    # Deliver the exact raw stream (with coordinates intact) as the final payload.
+    # Previously, this overwrote the output with stripped markdown from _collect_output.
     if accumulated:
-        if full_text:
-            yield {"text": full_text, "done": True}
-        else:
-            yield {"text": accumulated, "done": True}
+        yield {"text": accumulated, "done": True}
     else:
+        full_text = _collect_output(out_dir)
         if full_text:
             words = full_text.split()
             acc = ""

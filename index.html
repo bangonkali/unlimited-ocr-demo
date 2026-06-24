@@ -365,6 +365,7 @@ let isPDF              = false;
 let isRunning          = false;
 let stopRequested      = false;
 let charCount          = 0;
+let sessionBoxes       = {}; // Persisted memory for boxes per page/image
 
 // ── Boot ──────────────────────────────────────────────────────────────────────
 async function boot() {
@@ -411,9 +412,10 @@ window.scrollOutputBottom = () => {
   a.scrollTop = a.scrollHeight;
 };
 
-// ── Overlay Mapping Logic ─────────────────────────────────────────────────────
+// ── Overlay Mapping Logic (With Persistence) ──────────────────────────────────
 function drawBoxes(text, pageIndex = null) {
   let targetWrap, targetElement, svg;
+  const key = pageIndex !== null ? `page-${pageIndex}` : 'single';
   
   if (pageIndex !== null) {
       targetWrap = document.getElementById(`pdf-page-wrap-${pageIndex}`);
@@ -431,7 +433,6 @@ function drawBoxes(text, pageIndex = null) {
 
   const boxes = [];
   
-  // Extract coordinate arrays mapped near `<|det|>` tags
   const detRegex = /<\|det\|>\s*(.*?)\s*(\[\s*\d+,\s*\d+,\s*\d+,\s*\d+\s*\])\s*<\|\/det\|>/g;
   let match;
   while ((match = detRegex.exec(text)) !== null) {
@@ -441,7 +442,6 @@ function drawBoxes(text, pageIndex = null) {
       } catch (e) {}
   }
   
-  // Extracted coordinates linked through preceding `<|ref|>`
   const refRegex = /<\|ref\|>(.*?)<\|\/ref\|>\s*<\|det\|>\s*(\[\s*\d+,\s*\d+,\s*\d+,\s*\d+\s*\])\s*<\|\/det\|>/g;
   while ((match = refRegex.exec(text)) !== null) {
       try {
@@ -450,15 +450,23 @@ function drawBoxes(text, pageIndex = null) {
       } catch (e) {}
   }
 
-  // KEY FIX: The preserveAspectRatio attribute prevents the browser from centering
-  // the 999x999 grid, forcing it to stretch exactly to the canvas dimensions.
+  // --- Persistence Layer ---
+  // If the chunk gave us coordinates, save them to memory. 
+  // This guarantees they never disappear even if the stream somehow loses them.
+  if (boxes.length > 0) {
+      sessionBoxes[key] = boxes;
+  }
+  
+  // Always render from our persisted memory bank for this page
+  const boxesToRender = sessionBoxes[key] || [];
+
   svg.setAttribute('viewBox', '0 0 999 999');
   svg.setAttribute('preserveAspectRatio', 'none');
   
   let svgContent = '';
   let maxY = -1;
 
-  boxes.forEach(box => {
+  boxesToRender.forEach(box => {
       const x = Math.min(box.x1, box.x2);
       const y = Math.min(box.y1, box.y2);
       const w = Math.max(box.x1, box.x2) - x;
@@ -474,8 +482,8 @@ function drawBoxes(text, pageIndex = null) {
   });
   svg.innerHTML = svgContent;
 
-  // Auto-scroll the left panel so the newest bounding box area stays in view
-  if (maxY >= 0) {
+  // Auto-scroll logic (only trigger if we parsed new boxes dynamically)
+  if (boxes.length > 0 && maxY >= 0) {
       const relativeY = (maxY / 999) * targetElement.clientHeight;
       const scrollContainer = document.getElementById('left-scroll-container');
       const scrollTargetY = targetWrap.offsetTop + relativeY;
@@ -514,18 +522,15 @@ async function loadFile(file) {
       const page     = await pdf.getPage(i);
       const viewport = page.getViewport({ scale: 2.0 });
 
-      // Build Wrapper for this page
       const pageWrap = document.createElement('div');
       pageWrap.id = `pdf-page-wrap-${i - 1}`;
       pageWrap.style.cssText = 'position:relative; width:100%; box-shadow:0 4px 20px rgba(0,0,0,0.5);';
 
-      // Build Canvas
       const canvas = document.createElement('canvas');
       canvas.width = viewport.width;
       canvas.height = viewport.height;
       canvas.style.cssText = 'display:block; width:100%; height:auto;';
 
-      // Build specific SVG Overlay for this page
       const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
       svg.id = `pdf-overlay-${i - 1}`;
       svg.style.cssText = 'position:absolute; top:0; left:0; width:100%; height:100%; pointer-events:none;';
@@ -752,6 +757,9 @@ function showError(ocrDiv, msg) {
 function clearOutput() {
   document.getElementById('ocr-text').innerHTML           = '';
   charCount = 0;
+  
+  // Wipe session memory for all boxes
+  sessionBoxes = {};
   
   document.querySelectorAll('svg[id^="pdf-overlay-"]').forEach(svg => svg.innerHTML = '');
   const singleOverlay = document.getElementById('single-image-overlay');
