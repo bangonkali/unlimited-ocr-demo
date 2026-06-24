@@ -114,6 +114,7 @@ def run_ocr(
     image_path: FileData,
     mode: str = "gundam",
     prompt: str = "document parsing.",
+    use_ngram: bool = True,
 ) -> Iterator[dict]:
     path    = image_path["path"]
     out_dir = tempfile.mkdtemp(prefix="ocr_out_")
@@ -131,10 +132,12 @@ def run_ocr(
         image_size=image_size,
         crop_mode=crop_mode,
         max_length=8192,
-        no_repeat_ngram_size=35,
-        ngram_window=ngram_window,
         save_results=True,
     )
+    
+    if use_ngram:
+        _infer_kwargs["no_repeat_ngram_size"] = 35
+        _infer_kwargs["ngram_window"] = ngram_window
 
     cancelled_event = threading.Event()
     q = queue.Queue()
@@ -185,7 +188,6 @@ def run_ocr(
         return
 
     # Deliver the exact raw stream (with coordinates intact) as the final payload.
-    # Previously, this overwrote the output with stripped markdown from _collect_output.
     if accumulated:
         yield {"text": accumulated, "done": True}
     else:

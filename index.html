@@ -451,13 +451,10 @@ function drawBoxes(text, pageIndex = null) {
   }
 
   // --- Persistence Layer ---
-  // If the chunk gave us coordinates, save them to memory. 
-  // This guarantees they never disappear even if the stream somehow loses them.
   if (boxes.length > 0) {
       sessionBoxes[key] = boxes;
   }
   
-  // Always render from our persisted memory bank for this page
   const boxesToRender = sessionBoxes[key] || [];
 
   svg.setAttribute('viewBox', '0 0 999 999');
@@ -570,13 +567,14 @@ async function startOCR() {
 
   const prompt = document.getElementById('prompt-input').value || 'document parsing.';
   const mode   = currentMode === 'long' ? 'gundam' : 'base';
+  const useNgram = document.getElementById('ngram-toggle').checked;
   const ocrDiv = document.getElementById('ocr-text');
 
   try {
     if (isPDF) {
-      await runPDF(ocrDiv, prompt, mode);
+      await runPDF(ocrDiv, prompt, mode, useNgram);
     } else {
-      await runSingleImage(ocrDiv, prompt, mode);
+      await runSingleImage(ocrDiv, prompt, mode, useNgram);
     }
   } finally {
     if (isRunning) {
@@ -589,7 +587,7 @@ async function startOCR() {
 }
 
 // ── Single image — streaming via client.submit() ────────────────────────────
-async function runSingleImage(ocrDiv, prompt, mode) {
+async function runSingleImage(ocrDiv, prompt, mode, useNgram) {
   ocrDiv.innerHTML = '<span class="cursor"></span>';
   setStatus('running', 'IN GPU QUEUE…');
 
@@ -597,6 +595,7 @@ async function runSingleImage(ocrDiv, prompt, mode) {
     image_path: handle_file(currentFile),
     mode,
     prompt,
+    use_ngram: useNgram
   });
 
   let finalText = '';
@@ -622,7 +621,7 @@ async function runSingleImage(ocrDiv, prompt, mode) {
 }
 
 // ── PDF: CPU explode → one 60-second GPU slot per page ───────────────────────
-async function runPDF(ocrDiv, prompt, mode) {
+async function runPDF(ocrDiv, prompt, mode, useNgram) {
   setStatus('running', 'EXTRACTING PDF PAGES (CPU)…');
   ocrDiv.innerHTML = '<span class="cursor"></span>';
 
@@ -670,6 +669,7 @@ async function runPDF(ocrDiv, prompt, mode) {
       image_path: { path: pages[i].path, orig_name: pages[i].orig_name },
       mode,
       prompt,
+      use_ngram: useNgram
     });
     
     try {
