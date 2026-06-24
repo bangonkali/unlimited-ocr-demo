@@ -153,14 +153,27 @@
     .icon-btn { width: 24px; height: 24px; display: flex; align-items: center; justify-content: center; border-radius: 4px; background: transparent; border: 1px solid transparent; cursor: pointer; color: var(--text-muted); font-size: 12px; transition: all 0.15s; }
     .icon-btn:hover { background: var(--bg-hover); color: var(--text-primary); border-color: var(--border); }
 
+    /* ── Scrolling Content Container ── */
+    .panel-left-content {
+      flex: 1;
+      overflow-y: auto;
+      position: relative;
+      background: #05070b;
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+
     /* ── Drop zone ── */
     .drop-zone {
-      flex: 1;
+      width: 100%;
       display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px;
-      padding: 32px;
+      padding: 40px;
       border: 2px dashed var(--border);
-      margin: 16px; border-radius: var(--radius-lg);
+      border-radius: var(--radius-lg);
       cursor: pointer; transition: all 0.2s; text-align: center;
+      margin-top: 20px;
     }
     .drop-zone.dragging { border-color: var(--accent); background: rgba(255,107,53,0.04); }
     .drop-icon { font-size: 40px; opacity: 0.3; filter: grayscale(1); }
@@ -169,29 +182,6 @@
     .drop-formats { display: flex; gap: 6px; }
     .format-chip { font-family: var(--font-mono); font-size: 9px; padding: 2px 8px; border-radius: 3px; background: var(--bg-deep); border: 1px solid var(--border); color: var(--text-muted); }
 
-    #image-preview { width: 100%; height: 100%; object-fit: contain; background: #000; display: none; }
-    #image-preview.visible { display: block; }
-
-    /* PDF.js canvas viewer */
-    #pdf-canvas-wrap {
-      display: none;
-      flex-direction: column;
-      align-items: center;
-      gap: 10px;
-      overflow-y: auto;
-      padding: 12px;
-      height: 100%;
-      background: #525659;
-    }
-    #pdf-canvas-wrap.visible { display: flex; }
-    #pdf-canvas-wrap canvas {
-      display: block;
-      width: 100%;
-      max-width: 680px;
-      box-shadow: 0 2px 10px rgba(0,0,0,0.6);
-      border-radius: 2px;
-    }
-
     /* ── Output ── */
     .output-area {
       flex: 1; overflow-y: auto;
@@ -199,57 +189,14 @@
       font-family: var(--font-mono); font-size: 12px; line-height: 1.7;
       color: var(--text-primary); position: relative;
     }
-    .output-area::-webkit-scrollbar { width: 6px; }
-    .output-area::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+    .output-area::-webkit-scrollbar, .panel-left-content::-webkit-scrollbar { width: 6px; }
+    .output-area::-webkit-scrollbar-thumb, .panel-left-content::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
 
     .output-placeholder { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: var(--text-muted); }
     .output-placeholder svg { opacity: 0.2; }
     .output-placeholder p { font-size: 12px; font-family: var(--font-mono); }
 
     #ocr-text { white-space: pre-wrap; word-break: break-word; }
-
-    .result-preview-shell {
-      position: relative;
-      flex-shrink: 0;
-      min-height: 240px;
-      max-height: 320px;
-      border-bottom: 1px solid var(--border-soft);
-      background: linear-gradient(180deg, #05070b 0%, #0b0f16 100%);
-      overflow: hidden;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-    }
-    #preview-wrapper {
-      position: relative;
-      width: 100%;
-      height: 100%;
-      display: none;
-    }
-    #result-preview {
-      display: block;
-      width: 100%;
-      height: 100%;
-      object-fit: contain;
-      background: transparent;
-    }
-    #result-overlay {
-      position: absolute;
-      pointer-events: none;
-    }
-    .result-preview-placeholder {
-      position: absolute;
-      inset: 0;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      text-align: center;
-      padding: 20px;
-      color: var(--text-muted);
-      font-family: var(--font-mono);
-      font-size: 11px;
-      line-height: 1.6;
-    }
 
     .cursor { display: inline-block; width: 8px; height: 14px; background: var(--teal); vertical-align: middle; margin-left: 2px; border-radius: 1px; animation: blink 0.8s step-end infinite; }
     @keyframes blink { 0%,100% { opacity:1; } 50% { opacity:0; } }
@@ -331,37 +278,42 @@
 
     <div class="panel panel-left">
       <div class="panel-header">
-        <span class="panel-label">INPUT</span>
+        <span class="panel-label">INPUT PREVIEW</span>
         <span class="panel-tag active" id="input-type-tag">EMPTY</span>
         <div class="panel-actions">
           <button class="icon-btn" title="Upload file" onclick="document.getElementById('file-input').click()">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
           </button>
-          <button class="icon-btn" title="Toggle zoom" id="zoom-btn" onclick="toggleZoom()" style="display:none">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
-          </button>
         </div>
       </div>
-
-      <div class="drop-zone" id="drop-zone"
-           onclick="document.getElementById('file-input').click()"
-           ondragover="onDragOver(event)"
-           ondragleave="onDragLeave(event)"
-           ondrop="onDrop(event)">
-        <div class="drop-icon">📄</div>
-        <div class="drop-title">Drop your document here</div>
-        <p class="drop-hint">or click anywhere to browse</p>
-        <div class="drop-formats">
-          <span class="format-chip">PNG</span>
-          <span class="format-chip">JPG</span>
-          <span class="format-chip">WEBP</span>
-          <span class="format-chip">PDF</span>
-          <span class="format-chip">TIFF</span>
+      
+      <div class="panel-left-content" id="left-scroll-container">
+        
+        <div class="drop-zone" id="drop-zone"
+             onclick="document.getElementById('file-input').click()"
+             ondragover="onDragOver(event)"
+             ondragleave="onDragLeave(event)"
+             ondrop="onDrop(event)">
+          <div class="drop-icon">📄</div>
+          <div class="drop-title">Drop your document here</div>
+          <p class="drop-hint">or click anywhere to browse</p>
+          <div class="drop-formats">
+            <span class="format-chip">PNG</span>
+            <span class="format-chip">JPG</span>
+            <span class="format-chip">WEBP</span>
+            <span class="format-chip">PDF</span>
+            <span class="format-chip">TIFF</span>
+          </div>
         </div>
-      </div>
 
-      <img id="image-preview" alt="Document preview" />
-      <div id="pdf-canvas-wrap"></div>
+        <div id="single-image-wrap" style="display:none; position:relative; width:100%; max-width:800px; box-shadow: 0 4px 20px rgba(0,0,0,0.5);">
+          <img id="image-preview" alt="Document preview" style="display:block; width:100%; height:auto;" />
+          <svg id="single-image-overlay" style="position:absolute; top:0; left:0; width:100%; height:100%; pointer-events:none;"></svg>
+        </div>
+
+        <div id="pdf-canvas-wrap" style="display:none; flex-direction:column; gap:24px; width:100%; max-width:800px;"></div>
+
+      </div>
 
       <div class="prompt-bar">
         <span class="prompt-label">PROMPT</span>
@@ -382,13 +334,7 @@
           </button>
         </div>
       </div>
-      <div class="result-preview-shell" id="result-preview-shell">
-        <div class="result-preview-placeholder" id="result-preview-placeholder">Annotated image preview will appear here as boxes are detected</div>
-        <div id="preview-wrapper">
-          <img id="result-preview" alt="Annotated OCR preview" />
-          <svg id="result-overlay"></svg>
-        </div>
-      </div>
+      
       <div class="output-area" id="output-area">
         <div class="output-placeholder" id="output-placeholder">
           <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/><line x1="9" y1="9" x2="9" y2="21"/></svg>
@@ -419,14 +365,6 @@ let isPDF              = false;
 let isRunning          = false;
 let stopRequested      = false;
 let charCount          = 0;
-let zoomedOut          = false;
-let currentOverlayText = '';
-
-// Re-draw overlay on resize to maintain correct alignment mapping
-const resizeObserver = new ResizeObserver(() => {
-  if (currentOverlayText) drawBoxes(currentOverlayText);
-});
-resizeObserver.observe(document.getElementById('result-preview-shell'));
 
 // ── Boot ──────────────────────────────────────────────────────────────────────
 async function boot() {
@@ -439,7 +377,7 @@ async function boot() {
 }
 boot();
 
-// ── Global handlers (called from onclick="…") ─────────────────────────────────
+// ── Global handlers ───────────────────────────────────────────────────────────
 window.setMode = (m) => {
   currentMode = m;
   document.getElementById('btn-long').classList.toggle('active', m === 'long');
@@ -466,10 +404,7 @@ window.startOCR = startOCR;
 window.stopOCR  = stopOCR;
 window.clearAll = clearAll;
 window.copyText = copyText;
-window.toggleZoom = () => {
-  zoomedOut = !zoomedOut;
-  document.getElementById('image-preview').style.objectFit = zoomedOut ? 'cover' : 'contain';
-};
+
 window.scrollOutputTop    = () => { document.getElementById('output-area').scrollTop = 0; };
 window.scrollOutputBottom = () => {
   const a = document.getElementById('output-area');
@@ -477,14 +412,22 @@ window.scrollOutputBottom = () => {
 };
 
 // ── Overlay Mapping Logic ─────────────────────────────────────────────────────
-function drawBoxes(text) {
-  currentOverlayText = text;
-  const wrapper = document.getElementById('preview-wrapper');
-  const img = document.getElementById('result-preview');
-  const svg = document.getElementById('result-overlay');
-  const placeholder = document.getElementById('result-preview-placeholder');
+function drawBoxes(text, pageIndex = null) {
+  let targetWrap, targetElement, svg;
+  
+  if (pageIndex !== null) {
+      targetWrap = document.getElementById(`pdf-page-wrap-${pageIndex}`);
+      if(targetWrap) {
+          targetElement = targetWrap.querySelector('canvas');
+          svg = targetWrap.querySelector('svg');
+      }
+  } else {
+      targetWrap = document.getElementById('single-image-wrap');
+      targetElement = document.getElementById('image-preview');
+      svg = document.getElementById('single-image-overlay');
+  }
 
-  if (!img.src) return;
+  if (!svg || !targetElement) return;
 
   const boxes = [];
   
@@ -507,57 +450,41 @@ function drawBoxes(text) {
       } catch (e) {}
   }
 
-  if (boxes.length > 0) {
-      wrapper.style.display = 'block';
-      placeholder.style.display = 'none';
-  } else {
-      wrapper.style.display = 'none';
-      placeholder.style.display = 'flex';
-      return;
-  }
-
-  const nw = img.naturalWidth;
-  const nh = img.naturalHeight;
-  if (!nw || !nh) return;
-
-  const cw = img.clientWidth;
-  const ch = img.clientHeight;
-  const imgRatio = nw / nh;
-  const containerRatio = cw / ch;
-
-  // Compute boundaries respecting `object-fit: contain`
-  let renderW, renderH, offsetX, offsetY;
-  if (imgRatio > containerRatio) {
-      renderW = cw;
-      renderH = cw / imgRatio;
-      offsetX = 0;
-      offsetY = (ch - renderH) / 2;
-  } else {
-      renderH = ch;
-      renderW = ch * imgRatio;
-      offsetX = (cw - renderW) / 2;
-      offsetY = 0;
-  }
-
-  svg.style.left = offsetX + 'px';
-  svg.style.top = offsetY + 'px';
-  svg.style.width = renderW + 'px';
-  svg.style.height = renderH + 'px';
+  // Because the SVG wraps the 100% width canvas/image directly, the 0-999 mapped values 
+  // fit perfectly into a 999x999 viewbox.
   svg.setAttribute('viewBox', '0 0 999 999');
-
+  
   let svgContent = '';
+  let maxY = -1;
+
   boxes.forEach(box => {
       const x = Math.min(box.x1, box.x2);
       const y = Math.min(box.y1, box.y2);
       const w = Math.max(box.x1, box.x2) - x;
       const h = Math.max(box.y1, box.y2) - y;
       
+      const bottomY = Math.max(box.y1, box.y2);
+      if (bottomY > maxY) maxY = bottomY;
+
       svgContent += `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="rgba(255,107,53,0.12)" stroke="var(--accent)" stroke-width="2"></rect>`;
       if (box.label) {
           svgContent += `<text x="${x}" y="${Math.max(0, y - 6)}" fill="var(--accent)" font-family="monospace" font-weight="600" font-size="18" text-anchor="start">${box.label}</text>`;
       }
   });
   svg.innerHTML = svgContent;
+
+  // Auto-scroll the left panel so the newest bounding box area stays in view
+  if (maxY >= 0) {
+      const relativeY = (maxY / 999) * targetElement.clientHeight;
+      const scrollContainer = document.getElementById('left-scroll-container');
+      const scrollTargetY = targetWrap.offsetTop + relativeY;
+
+      // Keep it centered comfortably in view
+      scrollContainer.scrollTo({
+          top: scrollTargetY - scrollContainer.clientHeight / 2 + 100,
+          behavior: 'smooth'
+      });
+  }
 }
 
 
@@ -566,19 +493,15 @@ async function loadFile(file) {
   currentFile = file;
   isPDF = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
 
-  // Hide drop zone, reset previews
   document.getElementById('drop-zone').style.display = 'none';
-  document.getElementById('image-preview').classList.remove('visible');
-  document.getElementById('pdf-canvas-wrap').classList.remove('visible');
-  document.getElementById('zoom-btn').style.display = 'flex';
-  document.getElementById('input-type-tag').textContent =
-    isPDF ? 'PDF' : file.name.split('.').pop().toUpperCase();
+  document.getElementById('single-image-wrap').style.display = 'none';
+  document.getElementById('pdf-canvas-wrap').style.display = 'none';
+  document.getElementById('input-type-tag').textContent = isPDF ? 'PDF' : file.name.split('.').pop().toUpperCase();
 
   if (isPDF) {
-    // Render PDF pages with PDF.js into canvases (blob: URLs are blocked in iframes on HTTPS)
     const wrap = document.getElementById('pdf-canvas-wrap');
-    wrap.innerHTML = '<div style="color:var(--teal);font-family:var(--font-mono);font-size:11px;padding:20px">Rendering PDF…</div>';
-    wrap.classList.add('visible');
+    wrap.innerHTML = '<div style="color:var(--teal);font-family:var(--font-mono);font-size:11px;padding:20px;text-align:center;">Rendering PDF visually...</div>';
+    wrap.style.display = 'flex';
     document.getElementById('page-info').style.display = 'flex';
 
     const buffer = await file.arrayBuffer();
@@ -590,16 +513,33 @@ async function loadFile(file) {
     for (let i = 1; i <= total; i++) {
       const page     = await pdf.getPage(i);
       const viewport = page.getViewport({ scale: 2.0 });
-      const canvas   = document.createElement('canvas');
-      canvas.width   = viewport.width;
-      canvas.height  = viewport.height;
+
+      // Build Wrapper for this page
+      const pageWrap = document.createElement('div');
+      pageWrap.id = `pdf-page-wrap-${i - 1}`;
+      pageWrap.style.cssText = 'position:relative; width:100%; box-shadow:0 4px 20px rgba(0,0,0,0.5);';
+
+      // Build Canvas
+      const canvas = document.createElement('canvas');
+      canvas.width = viewport.width;
+      canvas.height = viewport.height;
+      canvas.style.cssText = 'display:block; width:100%; height:auto;';
+
+      // Build specific SVG Overlay for this page
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.id = `pdf-overlay-${i - 1}`;
+      svg.style.cssText = 'position:absolute; top:0; left:0; width:100%; height:100%; pointer-events:none;';
+
       await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
-      wrap.appendChild(canvas);
+
+      pageWrap.appendChild(canvas);
+      pageWrap.appendChild(svg);
+      wrap.appendChild(pageWrap);
     }
   } else {
+    document.getElementById('single-image-wrap').style.display = 'block';
     const preview = document.getElementById('image-preview');
     preview.src = URL.createObjectURL(file);
-    preview.classList.add('visible');
   }
 
   setStatus('idle', `READY · ${file.name}`);
@@ -624,8 +564,6 @@ async function startOCR() {
   setProgressIndeterminate(true);
 
   const prompt = document.getElementById('prompt-input').value || 'document parsing.';
-  // Long mode → gundam (640px crop, fast, ZeroGPU-friendly)
-  // Base mode → base (1024px, more accurate)
   const mode   = currentMode === 'long' ? 'gundam' : 'base';
   const ocrDiv = document.getElementById('ocr-text');
 
@@ -636,10 +574,13 @@ async function startOCR() {
       await runSingleImage(ocrDiv, prompt, mode);
     }
   } finally {
-    isRunning = false;
-    setProgressIndeterminate(false);
-    document.getElementById('start-btn').disabled = false;
-    document.getElementById('stop-btn').disabled  = true;
+    // If not strictly stopped intentionally via finishStop, clean up buttons
+    if (isRunning) {
+        isRunning = false;
+        setProgressIndeterminate(false);
+        document.getElementById('start-btn').disabled = false;
+        document.getElementById('stop-btn').disabled  = true;
+    }
   }
 }
 
@@ -647,9 +588,6 @@ async function startOCR() {
 async function runSingleImage(ocrDiv, prompt, mode) {
   ocrDiv.innerHTML = '<span class="cursor"></span>';
   setStatus('running', 'IN GPU QUEUE…');
-
-  const sourceImg = document.getElementById('image-preview');
-  document.getElementById('result-preview').src = sourceImg.src;
 
   const submission = client.submit('/run_ocr', {
     image_path: handle_file(currentFile),
@@ -665,11 +603,14 @@ async function runSingleImage(ocrDiv, prompt, mode) {
         const chunk = msg.data?.[0]?.text ?? msg.data?.[0] ?? '';
         finalText = chunk;
         ocrDiv.textContent = chunk;
-        drawBoxes(finalText);
+        drawBoxes(finalText, null);
         window.scrollOutputBottom();
       }
       if (msg.type === 'status' && msg.stage === 'complete') break;
     }
+    
+    // final check if stop was queued immediately after complete
+    if (stopRequested) return finishStop(ocrDiv);
     finishDone(finalText);
   } catch (err) {
     if (stopRequested) return finishStop(ocrDiv);
@@ -678,12 +619,6 @@ async function runSingleImage(ocrDiv, prompt, mode) {
 }
 
 // ── PDF: CPU explode → one 60-second GPU slot per page ───────────────────────
-//
-//  ZeroGPU design pattern:
-//   • Short bursts  = higher queue priority
-//   • One page/call = multiple users can be served concurrently
-//   • PDF extraction is CPU-only (no GPU wasted on I/O)
-//
 async function runPDF(ocrDiv, prompt, mode) {
   setStatus('running', 'EXTRACTING PDF PAGES (CPU)…');
   ocrDiv.innerHTML = '<span class="cursor"></span>';
@@ -693,6 +628,10 @@ async function runPDF(ocrDiv, prompt, mode) {
     const res = await client.predict('/explode_pdf', {
       pdf_file: handle_file(currentFile),
     });
+    
+    // CPU process blocking check
+    if (stopRequested) return finishStop(ocrDiv);
+    
     pages = res?.data?.[0]?.pages ?? [];
   } catch (err) {
     if (stopRequested) return finishStop(ocrDiv);
@@ -714,47 +653,46 @@ async function runPDF(ocrDiv, prompt, mode) {
     setStatus('running', `GPU QUEUE · PAGE ${i + 1} / ${total}`);
     setProgressValue(Math.round((i / total) * 100));
 
-    // Section header
     const sep = document.createElement('div');
-    sep.style.cssText =
-      'margin:10px 0 5px;font-size:9px;letter-spacing:.1em;' +
-      'color:var(--text-muted);border-bottom:1px solid var(--border-soft);padding-bottom:3px;';
+    sep.style.cssText = 'margin:10px 0 5px;font-size:9px;letter-spacing:.1em;color:var(--text-muted);border-bottom:1px solid var(--border-soft);padding-bottom:3px;';
     sep.textContent = `── PAGE ${i + 1} / ${total} ──`;
     ocrDiv.appendChild(sep);
 
-    // Grab the rendered canvas base64 representing the current page to annotate against
-    const canvases = document.querySelectorAll('#pdf-canvas-wrap canvas');
-    if (canvases[i]) {
-        document.getElementById('result-preview').src = canvases[i].toDataURL();
-    }
-
-    // Waiting-for-GPU indicator
     const slot = document.createElement('div');
     slot.style.cssText = 'color:var(--text-muted);font-size:11px;padding:3px 0;';
     slot.innerHTML = '<span class="cursor"></span> waiting for GPU slot…';
     ocrDiv.appendChild(slot);
     window.scrollOutputBottom();
 
-    // Stream each page token-by-token using client.submit()
     const pageSub = client.submit('/run_ocr', {
       image_path: { path: pages[i].path, orig_name: pages[i].orig_name },
       mode,
       prompt,
     });
+    
     try {
       let pageText = '';
       for await (const msg of pageSub) {
-        if (stopRequested) { pageSub.cancel(); slot.remove(); return finishStop(ocrDiv); }
+        if (stopRequested) { 
+            pageSub.cancel(); 
+            if(slot) slot.remove(); 
+            return finishStop(ocrDiv); 
+        }
+        
         if (msg.type === 'data') {
           pageText = msg.data?.[0]?.text ?? msg.data?.[0] ?? '';
           slot.style.color = 'var(--text-primary)';
           slot.innerHTML   = '';
           slot.textContent = pageText;
-          drawBoxes(pageText);
+          
+          drawBoxes(pageText, i);
           window.scrollOutputBottom();
         }
         if (msg.type === 'status' && msg.stage === 'complete') break;
       }
+      
+      if (stopRequested) return finishStop(ocrDiv);
+
       fullText  += (fullText ? '\n\n' : '') + pageText;
       charCount  = fullText.length;
       document.getElementById('char-count').textContent      = charCount.toLocaleString();
@@ -766,11 +704,14 @@ async function runPDF(ocrDiv, prompt, mode) {
     }
   }
 
+  if (stopRequested) return finishStop(ocrDiv);
   finishDone(fullText);
 }
 
 // ── Stop ──────────────────────────────────────────────────────────────────────
-function stopOCR() { stopRequested = true; }
+function stopOCR() { 
+    stopRequested = true; 
+}
 
 function finishStop(ocrDiv) {
   ocrDiv.querySelectorAll('.cursor').forEach(c => c.remove());
@@ -792,43 +733,56 @@ function finishDone(text) {
   document.getElementById('char-count').textContent       = charCount.toLocaleString();
   document.getElementById('copy-btn').disabled            = false;
   showToast('OCR complete');
+  
+  isRunning = false;
+  setProgressIndeterminate(false);
+  document.getElementById('start-btn').disabled = false;
+  document.getElementById('stop-btn').disabled  = true;
 }
 
 function showError(ocrDiv, msg) {
   ocrDiv.innerHTML = `<span style="color:var(--red)">ERROR: ${msg}</span>`;
   setStatus('error', 'ERROR · ' + msg);
   document.getElementById('output-tag').textContent = 'ERROR';
+  
+  isRunning = false;
+  setProgressIndeterminate(false);
+  document.getElementById('start-btn').disabled = false;
+  document.getElementById('stop-btn').disabled  = true;
 }
 
 // ── Utilities ─────────────────────────────────────────────────────────────────
 function clearOutput() {
   document.getElementById('ocr-text').innerHTML           = '';
   charCount = 0;
-  currentOverlayText = '';
+  
+  // Wipe all existing SVG overlays
+  document.querySelectorAll('svg[id^="pdf-overlay-"]').forEach(svg => svg.innerHTML = '');
+  const singleOverlay = document.getElementById('single-image-overlay');
+  if(singleOverlay) singleOverlay.innerHTML = '';
+  
   document.getElementById('output-placeholder').style.display = 'flex';
   document.getElementById('output-tag').textContent       = 'WAITING';
   document.getElementById('token-display').style.display  = 'none';
   document.getElementById('copy-btn').disabled            = true;
-  document.getElementById('preview-wrapper').style.display = 'none';
-  document.getElementById('result-overlay').innerHTML = '';
-  document.getElementById('result-preview').removeAttribute('src');
-  document.getElementById('result-preview-placeholder').style.display = 'flex';
   setProgressValue(0);
 }
 
 function clearAll() {
   if (isRunning) stopOCR();
   currentFile = null; isPDF = false;
-  document.getElementById('drop-zone').style.display      = '';
-  const p = document.getElementById('image-preview');
-  p.classList.remove('visible'); p.src = '';
-  const v = document.getElementById('pdf-canvas-wrap');
-  v.classList.remove('visible'); v.innerHTML = '';
-  document.getElementById('zoom-btn').style.display       = 'none';
+  
+  document.getElementById('drop-zone').style.display         = '';
+  document.getElementById('single-image-wrap').style.display = 'none';
+  document.getElementById('pdf-canvas-wrap').style.display   = 'none';
+  document.getElementById('pdf-canvas-wrap').innerHTML       = '';
+  document.getElementById('image-preview').src               = '';
+  
   document.getElementById('input-type-tag').textContent   = 'EMPTY';
   document.getElementById('start-btn').disabled           = true;
   document.getElementById('page-info').style.display      = 'none';
   document.getElementById('file-input').value             = '';
+  
   clearOutput();
   setStatus('idle', 'IDLE · drop or click to load a document');
 }
