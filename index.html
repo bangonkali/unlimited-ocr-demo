@@ -208,6 +208,49 @@
 
     #ocr-text { white-space: pre-wrap; word-break: break-word; }
 
+    .result-preview-shell {
+      position: relative;
+      flex-shrink: 0;
+      min-height: 240px;
+      max-height: 320px;
+      border-bottom: 1px solid var(--border-soft);
+      background: linear-gradient(180deg, #05070b 0%, #0b0f16 100%);
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    #preview-wrapper {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      display: none;
+    }
+    #result-preview {
+      display: block;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      background: transparent;
+    }
+    #result-overlay {
+      position: absolute;
+      pointer-events: none;
+    }
+    .result-preview-placeholder {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 20px;
+      color: var(--text-muted);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      line-height: 1.6;
+    }
+
     .cursor { display: inline-block; width: 8px; height: 14px; background: var(--teal); vertical-align: middle; margin-left: 2px; border-radius: 1px; animation: blink 0.8s step-end infinite; }
     @keyframes blink { 0%,100% { opacity:1; } 50% { opacity:0; } }
 
@@ -229,7 +272,6 @@
 <body>
 <div class="app">
 
-  <!-- Header -->
   <header>
     <div class="logo-area">
       <div class="logo-icon">📄</div>
@@ -270,7 +312,6 @@
     </div>
   </header>
 
-  <!-- Status bar -->
   <div class="status-bar">
     <div class="status-dot idle" id="status-dot"></div>
     <span class="status-text" id="status-text">IDLE · drop or click to load a document</span>
@@ -282,15 +323,12 @@
     </div>
   </div>
 
-  <!-- Progress bar -->
   <div class="progress-bar-wrap">
     <div class="progress-bar" id="progress-bar"></div>
   </div>
 
-  <!-- Panels -->
   <div class="panels">
 
-    <!-- Left: input -->
     <div class="panel panel-left">
       <div class="panel-header">
         <span class="panel-label">INPUT</span>
@@ -331,7 +369,6 @@
       </div>
     </div>
 
-    <!-- Right: output -->
     <div class="panel">
       <div class="panel-header">
         <span class="panel-label">OCR OUTPUT</span>
@@ -343,6 +380,13 @@
           <button class="icon-btn" title="Scroll to bottom" onclick="scrollOutputBottom()">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="7 13 12 18 17 13"/><polyline points="7 6 12 11 17 6"/></svg>
           </button>
+        </div>
+      </div>
+      <div class="result-preview-shell" id="result-preview-shell">
+        <div class="result-preview-placeholder" id="result-preview-placeholder">Annotated image preview will appear here as boxes are detected</div>
+        <div id="preview-wrapper">
+          <img id="result-preview" alt="Annotated OCR preview" />
+          <svg id="result-overlay"></svg>
         </div>
       </div>
       <div class="output-area" id="output-area">
@@ -368,14 +412,21 @@ pdfjsLib.GlobalWorkerOptions.workerSrc =
   "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.worker.min.mjs";
 
 // ── State ─────────────────────────────────────────────────────────────────────
-let client        = null;
-let currentMode   = 'long';
-let currentFile   = null;
-let isPDF         = false;
-let isRunning     = false;
-let stopRequested = false;
-let charCount     = 0;
-let zoomedOut     = false;
+let client             = null;
+let currentMode        = 'long';
+let currentFile        = null;
+let isPDF              = false;
+let isRunning          = false;
+let stopRequested      = false;
+let charCount          = 0;
+let zoomedOut          = false;
+let currentOverlayText = '';
+
+// Re-draw overlay on resize to maintain correct alignment mapping
+const resizeObserver = new ResizeObserver(() => {
+  if (currentOverlayText) drawBoxes(currentOverlayText);
+});
+resizeObserver.observe(document.getElementById('result-preview-shell'));
 
 // ── Boot ──────────────────────────────────────────────────────────────────────
 async function boot() {
@@ -424,6 +475,91 @@ window.scrollOutputBottom = () => {
   const a = document.getElementById('output-area');
   a.scrollTop = a.scrollHeight;
 };
+
+// ── Overlay Mapping Logic ─────────────────────────────────────────────────────
+function drawBoxes(text) {
+  currentOverlayText = text;
+  const wrapper = document.getElementById('preview-wrapper');
+  const img = document.getElementById('result-preview');
+  const svg = document.getElementById('result-overlay');
+  const placeholder = document.getElementById('result-preview-placeholder');
+
+  if (!img.src) return;
+
+  const boxes = [];
+  
+  // Extract coordinate arrays mapped near `<|det|>` tags
+  const detRegex = /<\|det\|>\s*(.*?)\s*(\[\s*\d+,\s*\d+,\s*\d+,\s*\d+\s*\])\s*<\|\/det\|>/g;
+  let match;
+  while ((match = detRegex.exec(text)) !== null) {
+      try {
+          const coords = JSON.parse(match[2]);
+          boxes.push({ label: match[1].trim(), x1: coords[0], y1: coords[1], x2: coords[2], y2: coords[3] });
+      } catch (e) {}
+  }
+  
+  // Extracted coordinates linked through preceding `<|ref|>`
+  const refRegex = /<\|ref\|>(.*?)<\|\/ref\|>\s*<\|det\|>\s*(\[\s*\d+,\s*\d+,\s*\d+,\s*\d+\s*\])\s*<\|\/det\|>/g;
+  while ((match = refRegex.exec(text)) !== null) {
+      try {
+          const coords = JSON.parse(match[2]);
+          boxes.push({ label: match[1].trim(), x1: coords[0], y1: coords[1], x2: coords[2], y2: coords[3] });
+      } catch (e) {}
+  }
+
+  if (boxes.length > 0) {
+      wrapper.style.display = 'block';
+      placeholder.style.display = 'none';
+  } else {
+      wrapper.style.display = 'none';
+      placeholder.style.display = 'flex';
+      return;
+  }
+
+  const nw = img.naturalWidth;
+  const nh = img.naturalHeight;
+  if (!nw || !nh) return;
+
+  const cw = img.clientWidth;
+  const ch = img.clientHeight;
+  const imgRatio = nw / nh;
+  const containerRatio = cw / ch;
+
+  // Compute boundaries respecting `object-fit: contain`
+  let renderW, renderH, offsetX, offsetY;
+  if (imgRatio > containerRatio) {
+      renderW = cw;
+      renderH = cw / imgRatio;
+      offsetX = 0;
+      offsetY = (ch - renderH) / 2;
+  } else {
+      renderH = ch;
+      renderW = ch * imgRatio;
+      offsetX = (cw - renderW) / 2;
+      offsetY = 0;
+  }
+
+  svg.style.left = offsetX + 'px';
+  svg.style.top = offsetY + 'px';
+  svg.style.width = renderW + 'px';
+  svg.style.height = renderH + 'px';
+  svg.setAttribute('viewBox', '0 0 999 999');
+
+  let svgContent = '';
+  boxes.forEach(box => {
+      const x = Math.min(box.x1, box.x2);
+      const y = Math.min(box.y1, box.y2);
+      const w = Math.max(box.x1, box.x2) - x;
+      const h = Math.max(box.y1, box.y2) - y;
+      
+      svgContent += `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="rgba(255,107,53,0.12)" stroke="var(--accent)" stroke-width="2"></rect>`;
+      if (box.label) {
+          svgContent += `<text x="${x}" y="${Math.max(0, y - 6)}" fill="var(--accent)" font-family="monospace" font-weight="600" font-size="18" text-anchor="start">${box.label}</text>`;
+      }
+  });
+  svg.innerHTML = svgContent;
+}
+
 
 // ── File loading ──────────────────────────────────────────────────────────────
 async function loadFile(file) {
@@ -512,6 +648,9 @@ async function runSingleImage(ocrDiv, prompt, mode) {
   ocrDiv.innerHTML = '<span class="cursor"></span>';
   setStatus('running', 'IN GPU QUEUE…');
 
+  const sourceImg = document.getElementById('image-preview');
+  document.getElementById('result-preview').src = sourceImg.src;
+
   const submission = client.submit('/run_ocr', {
     image_path: handle_file(currentFile),
     mode,
@@ -526,6 +665,7 @@ async function runSingleImage(ocrDiv, prompt, mode) {
         const chunk = msg.data?.[0]?.text ?? msg.data?.[0] ?? '';
         finalText = chunk;
         ocrDiv.textContent = chunk;
+        drawBoxes(finalText);
         window.scrollOutputBottom();
       }
       if (msg.type === 'status' && msg.stage === 'complete') break;
@@ -582,6 +722,12 @@ async function runPDF(ocrDiv, prompt, mode) {
     sep.textContent = `── PAGE ${i + 1} / ${total} ──`;
     ocrDiv.appendChild(sep);
 
+    // Grab the rendered canvas base64 representing the current page to annotate against
+    const canvases = document.querySelectorAll('#pdf-canvas-wrap canvas');
+    if (canvases[i]) {
+        document.getElementById('result-preview').src = canvases[i].toDataURL();
+    }
+
     // Waiting-for-GPU indicator
     const slot = document.createElement('div');
     slot.style.cssText = 'color:var(--text-muted);font-size:11px;padding:3px 0;';
@@ -604,6 +750,7 @@ async function runPDF(ocrDiv, prompt, mode) {
           slot.style.color = 'var(--text-primary)';
           slot.innerHTML   = '';
           slot.textContent = pageText;
+          drawBoxes(pageText);
           window.scrollOutputBottom();
         }
         if (msg.type === 'status' && msg.stage === 'complete') break;
@@ -657,10 +804,15 @@ function showError(ocrDiv, msg) {
 function clearOutput() {
   document.getElementById('ocr-text').innerHTML           = '';
   charCount = 0;
+  currentOverlayText = '';
   document.getElementById('output-placeholder').style.display = 'flex';
   document.getElementById('output-tag').textContent       = 'WAITING';
   document.getElementById('token-display').style.display  = 'none';
   document.getElementById('copy-btn').disabled            = true;
+  document.getElementById('preview-wrapper').style.display = 'none';
+  document.getElementById('result-overlay').innerHTML = '';
+  document.getElementById('result-preview').removeAttribute('src');
+  document.getElementById('result-preview-placeholder').style.display = 'flex';
   setProgressValue(0);
 }
 

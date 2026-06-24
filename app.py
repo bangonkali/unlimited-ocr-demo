@@ -1,14 +1,15 @@
+import base64
+import io
+import re
 import subprocess, sys, os, tempfile
+import time
 from threading import Thread
 from typing import Iterator
 import queue
 import threading
 
-
 # ──────────────────────────────────────────────────────────────────────────────
 # Runtime install of exact model-required versions.
-# Done here (not requirements.txt) to avoid a huggingface-hub conflict between
-# transformers==4.57.1 (<1.0) and gradio 6.x (>=1.2.0) at build time.
 # ──────────────────────────────────────────────────────────────────────────────
 _RUNTIME_PKGS = [
     "torch==2.10.0",
@@ -23,19 +24,13 @@ subprocess.run(
 )
 print("Runtime deps installed.")
 
-# ── Now safe to import ────────────────────────────────────────────────────────
 import torch
-from transformers import AutoModel, AutoTokenizer, TextIteratorStreamer
+from transformers import AutoModel, AutoTokenizer
 from gradio import Server
 from gradio.data_classes import FileData
 from fastapi.responses import HTMLResponse
 import spaces
 
-# ──────────────────────────────────────────────────────────────────────────────
-# Model loading
-# Per ZeroGPU docs: place model on cuda at module level.
-# ZeroGPU emulation mode lets .cuda() work at startup without a real GPU.
-# ──────────────────────────────────────────────────────────────────────────────
 MODEL_NAME = "baidu/Unlimited-OCR"
 
 print("Loading tokenizer...")
@@ -51,10 +46,7 @@ print("Model ready.")
 
 app = Server()
 
-
-# ── PDF helper — CPU only ─────────────────────────────────────────────────────
 def pdf_to_images(pdf_path: str, dpi: int = 200) -> list[str]:
-    """Convert every page of a PDF to a PNG. Returns list of file paths."""
     import fitz
     doc = fitz.open(pdf_path)
     tmp_dir = tempfile.mkdtemp(prefix="pdf_ocr_")
@@ -67,9 +59,7 @@ def pdf_to_images(pdf_path: str, dpi: int = 200) -> list[str]:
     doc.close()
     return paths
 
-
 def _collect_output(out_dir: str) -> str:
-    """Read all text/markdown files written by model.infer()."""
     result = ""
     for fname in sorted(os.listdir(out_dir)):
         if fname.endswith((".txt", ".md")):
@@ -86,15 +76,6 @@ def _collect_output(out_dir: str) -> str:
                     pass
     return result.strip()
 
-
-# ── Single-page OCR — streaming generator ────────────────────────────────────
-#
-# Gradio docs: any generator decorated with @app.api() automatically streams
-# each yielded value to the client via SSE.  stream_every=0.1 means values
-# are flushed at most every 100 ms.
-#
-# ZeroGPU: duration=60 → highest queue priority; one page per call.
-#
 class ThreadTargetedStdout:
     def __init__(self, target_thread, q, original_stdout):
         self.target_thread = target_thread
@@ -119,21 +100,13 @@ class ThreadTargetedStdout:
         return getattr(self.original_stdout, name)
 
 
-@app.api(stream_every=0.1)
+@app.api(stream_every=0.25)
 @spaces.GPU(duration=60)
 def run_ocr(
     image_path: FileData,
     mode: str = "gundam",
     prompt: str = "document parsing.",
 ) -> Iterator[dict]:
-    """
-    Stream OCR output for one image page token-by-token.
-
-    Yields dicts: {"text": str, "done": bool}
-
-    mode: 'gundam' — fast (640 px crop)   ← ZeroGPU-friendly default
-          'base'   — accurate (1024 px)
-    """
     path    = image_path["path"]
     out_dir = tempfile.mkdtemp(prefix="ocr_out_")
 
@@ -142,7 +115,6 @@ def run_ocr(
     else:
         base_size, image_size, crop_mode, ngram_window = 1024, 1024, False, 128
 
-    # ── Common infer kwargs ───────────────────────────────────────────────────
     _infer_kwargs = dict(
         prompt=f"<image>{prompt}",
         image_file=path,
@@ -172,20 +144,28 @@ def run_ocr(
     sys.stdout = targeted_stdout
 
     accumulated = ""
+    last_emit = time.monotonic()
+    last_text_len = 0
+
     try:
         thread.start()
         while thread.is_alive() or not q.empty():
             try:
                 chunk = q.get(timeout=0.02)
                 accumulated += chunk
-                yield {"text": accumulated, "done": False}
+
+                now = time.monotonic()
+                should_emit = (now - last_emit) >= 0.15 or len(accumulated) - last_text_len >= 120
+                if should_emit:
+                    last_emit = now
+                    last_text_len = len(accumulated)
+                    yield {"text": accumulated, "done": False}
             except queue.Empty:
                 continue
     finally:
         sys.stdout = original_stdout
         thread.join()
 
-    # ── Fallback/Final: read file to get clean text ───────────────────────────
     full_text = _collect_output(out_dir)
 
     if accumulated:
@@ -208,23 +188,15 @@ def run_ocr(
             yield {"text": "", "done": True}
 
 
-# ── PDF explode — CPU only, no GPU ───────────────────────────────────────────
 @app.api()
 def explode_pdf(pdf_file: FileData) -> dict:
-    """
-    Convert a PDF into per-page image paths (CPU only — no GPU wasted on I/O).
-    The frontend then calls run_ocr once per page, keeping each GPU slot to 60 s.
-    """
     pages = pdf_to_images(pdf_file["path"], dpi=200)
     return {"pages": [{"path": p, "orig_name": os.path.basename(p)} for p in pages]}
 
-
-# ── Static frontend ───────────────────────────────────────────────────────────
 @app.get("/")
 async def homepage():
     html_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "index.html")
     with open(html_path, "r", encoding="utf-8") as f:
         return HTMLResponse(content=f.read())
-
 
 app.launch(show_error=True)
