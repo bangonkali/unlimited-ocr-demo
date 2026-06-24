@@ -365,7 +365,7 @@ let isPDF              = false;
 let isRunning          = false;
 let stopRequested      = false;
 let charCount          = 0;
-let sessionBoxes       = {}; // Persisted memory for boxes per page/image
+let sessionBoxes       = {}; 
 
 // ── Boot ──────────────────────────────────────────────────────────────────────
 async function boot() {
@@ -412,7 +412,7 @@ window.scrollOutputBottom = () => {
   a.scrollTop = a.scrollHeight;
 };
 
-// ── Overlay Mapping Logic (With Persistence) ──────────────────────────────────
+// ── Overlay Mapping Logic ─────────────────────────────────────────────────────
 function drawBoxes(text, pageIndex = null) {
   let targetWrap, targetElement, svg;
   const key = pageIndex !== null ? `page-${pageIndex}` : 'single';
@@ -450,7 +450,6 @@ function drawBoxes(text, pageIndex = null) {
       } catch (e) {}
   }
 
-  // --- Persistence Layer ---
   if (boxes.length > 0) {
       sessionBoxes[key] = boxes;
   }
@@ -479,7 +478,6 @@ function drawBoxes(text, pageIndex = null) {
   });
   svg.innerHTML = svgContent;
 
-  // Auto-scroll logic (only trigger if we parsed new boxes dynamically)
   if (boxes.length > 0 && maxY >= 0) {
       const relativeY = (maxY / 999) * targetElement.clientHeight;
       const scrollContainer = document.getElementById('left-scroll-container');
@@ -491,7 +489,6 @@ function drawBoxes(text, pageIndex = null) {
       });
   }
 }
-
 
 // ── File loading ──────────────────────────────────────────────────────────────
 async function loadFile(file) {
@@ -602,6 +599,9 @@ async function runSingleImage(ocrDiv, prompt, mode, useNgram) {
   try {
     for await (const msg of submission) {
       if (stopRequested) { submission.cancel(); return finishStop(ocrDiv); }
+      if (msg.type === 'status' && msg.stage === 'error') {
+          throw new Error(msg.message || "Backend rejected request. Please check arguments.");
+      }
       if (msg.type === 'data') {
         const chunk = msg.data?.[0]?.text ?? msg.data?.[0] ?? '';
         finalText = chunk;
@@ -679,6 +679,9 @@ async function runPDF(ocrDiv, prompt, mode, useNgram) {
             pageSub.cancel(); 
             if(slot) slot.remove(); 
             return finishStop(ocrDiv); 
+        }
+        if (msg.type === 'status' && msg.stage === 'error') {
+            throw new Error(msg.message || "Backend rejected request. Please check arguments.");
         }
         
         if (msg.type === 'data') {
@@ -758,7 +761,6 @@ function clearOutput() {
   document.getElementById('ocr-text').innerHTML           = '';
   charCount = 0;
   
-  // Wipe session memory for all boxes
   sessionBoxes = {};
   
   document.querySelectorAll('svg[id^="pdf-overlay-"]').forEach(svg => svg.innerHTML = '');

@@ -8,6 +8,8 @@ from typing import Iterator
 import queue
 import threading
 
+from PIL import Image, ImageDraw, ImageFont
+
 # ──────────────────────────────────────────────────────────────────────────────
 # Runtime install of exact model-required versions.
 # ──────────────────────────────────────────────────────────────────────────────
@@ -76,6 +78,90 @@ def _collect_output(out_dir: str) -> str:
                     pass
     return result.strip()
 
+def _extract_boxes_from_text(text: str) -> list[tuple[str, list[list[float]]]]:
+    matches: list[tuple[str, list[list[float]]]] = []
+    
+    # 1. Match standalone <|det|> label [coords] <|/det|>
+    det_pattern = r'<\|det\|>\s*(.*?)\s*(\[\s*\d+,\s*\d+,\s*\d+,\s*\d+\s*\])\s*<\|/det\|>'
+    for label, box in re.findall(det_pattern, text):
+        if not box: continue
+        try:
+            parsed = eval(box)
+            if isinstance(parsed, (list, tuple)) and parsed:
+                if isinstance(parsed[0], (int, float)):
+                    parsed = [list(parsed)]
+                else:
+                    parsed = [list(item) for item in parsed if isinstance(item, (list, tuple))]
+                if parsed:
+                    matches.append((label.strip(), parsed))
+        except Exception:
+            pass
+
+    # 2. Match <|ref|> label <|/ref|> <|det|> [coords] <|/det|>
+    ref_pattern = r'<\|ref\|>(.*?)<\|/ref\|>\s*<\|det\|>\s*(\[\s*\d+,\s*\d+,\s*\d+,\s*\d+\s*\])\s*<\|/det\|>'
+    for label, box in re.findall(ref_pattern, text):
+        if not box: continue
+        try:
+            parsed = eval(box)
+            if isinstance(parsed, (list, tuple)) and parsed:
+                if isinstance(parsed[0], (int, float)):
+                    parsed = [list(parsed)]
+                else:
+                    parsed = [list(item) for item in parsed if isinstance(item, (list, tuple))]
+                if parsed:
+                    matches.append((label.strip(), parsed))
+        except Exception:
+            pass
+
+    return matches
+
+def _build_preview_image(image_path: str, text: str, max_size: int = 640) -> str | None:
+    try:
+        image = Image.open(image_path).convert("RGB")
+    except Exception:
+        return None
+
+    boxes = _extract_boxes_from_text(text)
+    if not boxes:
+        return None
+
+    if max(image.size) > max_size:
+        resample = getattr(Image, "Resampling", Image).LANCZOS
+        image.thumbnail((max_size, max_size), resample)
+
+    annotated = image.copy()
+    draw = ImageDraw.Draw(annotated)
+    font = ImageFont.load_default()
+    width, height = annotated.size
+
+    for label, points_list in boxes:
+        try:
+            for points in points_list:
+                if not isinstance(points, (list, tuple)) or len(points) != 4:
+                    continue
+                x1, y1, x2, y2 = [float(p) for p in points]
+                x1 = max(0, min(width, int(x1 / 999 * width)))
+                y1 = max(0, min(height, int(y1 / 999 * height)))
+                x2 = max(0, min(width, int(x2 / 999 * width)))
+                y2 = max(0, min(height, int(y2 / 999 * height)))
+                if x2 < x1:
+                    x1, x2 = x2, x1
+                if y2 < y1:
+                    y1, y2 = y2, y1
+                draw.rectangle([x1, y1, x2, y2], outline=(255, 107, 53), width=3)
+                text_bbox = draw.textbbox((0, 0), label, font=font)
+                text_width = text_bbox[2] - text_bbox[0]
+                text_height = text_bbox[3] - text_bbox[1]
+                tx, ty = max(0, x1), max(0, y1 - text_height - 3)
+                draw.rectangle([tx, ty, tx + text_width, ty + text_height], fill=(255, 107, 53))
+                draw.text((tx, ty), label, font=font, fill=(255, 255, 255))
+        except Exception:
+            continue
+
+    preview_bytes = io.BytesIO()
+    annotated.save(preview_bytes, format="PNG")
+    return "data:image/png;base64," + base64.b64encode(preview_bytes.getvalue()).decode("utf-8")
+
 class ThreadTargetedStdout:
     def __init__(self, target_thread, q, original_stdout, cancelled_event):
         self.target_thread = target_thread
@@ -84,7 +170,6 @@ class ThreadTargetedStdout:
         self.cancelled_event = cancelled_event
 
     def write(self, data):
-        # Force kill the inference thread if the client cancels
         if self.cancelled_event.is_set():
             raise InterruptedError("Inference cancelled by user.")
             
@@ -93,11 +178,10 @@ class ThreadTargetedStdout:
         
         if threading.current_thread() == self.target_thread:
             if data:
-                # Strip out progress bars and model logging artifacts so they don't pollute the UI
+                # Suppress progress bars and model backend logs from the frontend stream
                 skip_markers = ["tps:", "tokens/s", "save results:", "it/s]", "██", "100%|"]
                 if any(marker in data for marker in skip_markers):
                     return len(data)
-                
                 self.q.put(data)
         return len(data)
 
@@ -106,7 +190,6 @@ class ThreadTargetedStdout:
 
     def __getattr__(self, name):
         return getattr(self.original_stdout, name)
-
 
 @app.api(stream_every=0.25)
 @spaces.GPU(duration=60)
@@ -159,6 +242,9 @@ def run_ocr(
     accumulated = ""
     last_emit = time.monotonic()
     last_text_len = 0
+    last_preview = None
+    last_preview_boxes = 0
+    last_preview_time = 0.0
 
     try:
         thread.start()
@@ -168,16 +254,27 @@ def run_ocr(
                 accumulated += chunk
 
                 now = time.monotonic()
+                boxes = _extract_boxes_from_text(accumulated)
+                preview = None
+                if boxes and (len(boxes) != last_preview_boxes or now - last_preview_time >= 0.3):
+                    preview = _build_preview_image(path, accumulated)
+                    if preview:
+                        last_preview = preview
+                        last_preview_boxes = len(boxes)
+                        last_preview_time = now
+
                 should_emit = (now - last_emit) >= 0.15 or len(accumulated) - last_text_len >= 120
                 if should_emit:
                     last_emit = now
                     last_text_len = len(accumulated)
-                    yield {"text": accumulated, "done": False}
+                    if preview:
+                        yield {"text": accumulated, "done": False, "preview": preview}
+                    else:
+                        yield {"text": accumulated, "done": False}
             except queue.Empty:
                 continue
                 
     except BaseException:
-        # Detect client disconnect or cancellation (GeneratorExit)
         cancelled_event.set()
         raise
     finally:
@@ -187,24 +284,31 @@ def run_ocr(
     if cancelled_event.is_set():
         return
 
-    # Deliver the exact raw stream (with coordinates intact) as the final payload.
+    full_text = _collect_output(out_dir)
+
+    final_text = full_text if full_text else accumulated
+    final_preview = None
+    if _extract_boxes_from_text(final_text):
+        final_preview = _build_preview_image(path, final_text)
+
     if accumulated:
-        yield {"text": accumulated, "done": True}
+        if full_text:
+            yield {"text": full_text, "done": True, "preview": final_preview} if final_preview else {"text": full_text, "done": True}
+        else:
+            yield {"text": accumulated, "done": True, "preview": final_preview} if final_preview else {"text": accumulated, "done": True}
     else:
-        full_text = _collect_output(out_dir)
         if full_text:
             words = full_text.split()
             acc = ""
             for i, word in enumerate(words):
                 acc += ("" if i == 0 else " ") + word
                 if i % 5 == 0:
-                    yield {"text": acc, "done": False}
-            yield {"text": full_text, "done": True}
+                    yield {"text": acc, "done": False, "preview": final_preview} if final_preview else {"text": acc, "done": False}
+            yield {"text": full_text, "done": True, "preview": final_preview} if final_preview else {"text": full_text, "done": True}
         else:
             if errors:
                 raise RuntimeError(f"Inference failed: {', '.join(errors)}")
             yield {"text": "", "done": True}
-
 
 @app.api()
 def explode_pdf(pdf_file: FileData) -> dict:
