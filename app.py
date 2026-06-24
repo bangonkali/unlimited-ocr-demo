@@ -77,19 +77,27 @@ def _collect_output(out_dir: str) -> str:
     return result.strip()
 
 class ThreadTargetedStdout:
-    def __init__(self, target_thread, q, original_stdout):
+    def __init__(self, target_thread, q, original_stdout, cancelled_event):
         self.target_thread = target_thread
         self.q = q
         self.original_stdout = original_stdout
+        self.cancelled_event = cancelled_event
 
     def write(self, data):
+        # Force kill the inference thread if the client cancels
+        if self.cancelled_event.is_set():
+            raise InterruptedError("Inference cancelled by user.")
+            
         self.original_stdout.write(data)
         self.original_stdout.flush()
+        
         if threading.current_thread() == self.target_thread:
             if data:
-                lower_data = data.lower()
-                if "tps:" in lower_data or "tokens/s" in lower_data:
+                # Strip out progress bars and model logging artifacts so they don't pollute the UI
+                skip_markers = ["tps:", "tokens/s", "save results:", "it/s]", "██", "100%|"]
+                if any(marker in data for marker in skip_markers):
                     return len(data)
+                
                 self.q.put(data)
         return len(data)
 
@@ -128,6 +136,7 @@ def run_ocr(
         save_results=True,
     )
 
+    cancelled_event = threading.Event()
     q = queue.Queue()
     errors = []
 
@@ -135,12 +144,13 @@ def run_ocr(
         try:
             model.infer(tokenizer, **_infer_kwargs)
         except Exception as e:
-            errors.append(str(e))
+            if not cancelled_event.is_set():
+                errors.append(str(e))
 
     thread = Thread(target=_infer_thread, daemon=True)
 
     original_stdout = sys.stdout
-    targeted_stdout = ThreadTargetedStdout(thread, q, original_stdout)
+    targeted_stdout = ThreadTargetedStdout(thread, q, original_stdout, cancelled_event)
     sys.stdout = targeted_stdout
 
     accumulated = ""
@@ -162,12 +172,23 @@ def run_ocr(
                     yield {"text": accumulated, "done": False}
             except queue.Empty:
                 continue
+                
+    except BaseException:
+        # Detect client disconnect or cancellation (GeneratorExit)
+        cancelled_event.set()
+        raise
     finally:
+        # Clean up: Do NOT set cancelled_event here, otherwise it triggers false cancellations on success
         sys.stdout = original_stdout
-        thread.join()
+        thread.join(timeout=0.5)
 
+    if cancelled_event.is_set():
+        return
+
+    # Read the clean file generated natively by the model
     full_text = _collect_output(out_dir)
 
+    # Deliver the final, clean, complete payload
     if accumulated:
         if full_text:
             yield {"text": full_text, "done": True}

@@ -450,9 +450,10 @@ function drawBoxes(text, pageIndex = null) {
       } catch (e) {}
   }
 
-  // Because the SVG wraps the 100% width canvas/image directly, the 0-999 mapped values 
-  // fit perfectly into a 999x999 viewbox.
+  // KEY FIX: The preserveAspectRatio attribute prevents the browser from centering
+  // the 999x999 grid, forcing it to stretch exactly to the canvas dimensions.
   svg.setAttribute('viewBox', '0 0 999 999');
+  svg.setAttribute('preserveAspectRatio', 'none');
   
   let svgContent = '';
   let maxY = -1;
@@ -479,7 +480,6 @@ function drawBoxes(text, pageIndex = null) {
       const scrollContainer = document.getElementById('left-scroll-container');
       const scrollTargetY = targetWrap.offsetTop + relativeY;
 
-      // Keep it centered comfortably in view
       scrollContainer.scrollTo({
           top: scrollTargetY - scrollContainer.clientHeight / 2 + 100,
           behavior: 'smooth'
@@ -574,7 +574,6 @@ async function startOCR() {
       await runSingleImage(ocrDiv, prompt, mode);
     }
   } finally {
-    // If not strictly stopped intentionally via finishStop, clean up buttons
     if (isRunning) {
         isRunning = false;
         setProgressIndeterminate(false);
@@ -609,7 +608,6 @@ async function runSingleImage(ocrDiv, prompt, mode) {
       if (msg.type === 'status' && msg.stage === 'complete') break;
     }
     
-    // final check if stop was queued immediately after complete
     if (stopRequested) return finishStop(ocrDiv);
     finishDone(finalText);
   } catch (err) {
@@ -629,7 +627,6 @@ async function runPDF(ocrDiv, prompt, mode) {
       pdf_file: handle_file(currentFile),
     });
     
-    // CPU process blocking check
     if (stopRequested) return finishStop(ocrDiv);
     
     pages = res?.data?.[0]?.pages ?? [];
@@ -756,7 +753,6 @@ function clearOutput() {
   document.getElementById('ocr-text').innerHTML           = '';
   charCount = 0;
   
-  // Wipe all existing SVG overlays
   document.querySelectorAll('svg[id^="pdf-overlay-"]').forEach(svg => svg.innerHTML = '');
   const singleOverlay = document.getElementById('single-image-overlay');
   if(singleOverlay) singleOverlay.innerHTML = '';
