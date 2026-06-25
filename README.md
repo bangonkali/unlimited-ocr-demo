@@ -1,17 +1,3 @@
----
-title: Unlimited OCR Demo
-emoji: 🏆
-colorFrom: gray
-colorTo: gray
-sdk: gradio
-sdk_version: 6.19.0
-python_version: '3.10'
-app_file: app.py
-pinned: false
-license: mit
-hardware: zero-gpu
----
-
 [![Unlimited OCR demo review video](https://img.youtube.com/vi/QkheFFBIXUU/0.jpg)](https://www.youtube.com/watch?v=QkheFFBIXUU)
 
 # Unlimited OCR Demo
