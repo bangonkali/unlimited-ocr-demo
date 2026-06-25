@@ -1,0 +1,5 @@
+# Python
+.venv
+
+# Cache
+__pycache__
