@@ -1,3 +1,4 @@
+import ast
 import base64
 import io
 import re
@@ -78,40 +79,81 @@ def _collect_output(out_dir: str) -> str:
                     pass
     return result.strip()
 
+def _coerce_box_list(value) -> list[list[float]]:
+    def is_number(item) -> bool:
+        return isinstance(item, (int, float)) and not isinstance(item, bool)
+
+    if isinstance(value, (list, tuple)) and len(value) == 4 and all(is_number(item) for item in value):
+        return [[float(item) for item in value]]
+
+    boxes: list[list[float]] = []
+    if isinstance(value, (list, tuple)):
+        for item in value:
+            if isinstance(item, (list, tuple)) and len(item) == 4 and all(is_number(point) for point in item):
+                boxes.append([float(point) for point in item])
+    return boxes
+
+def _parse_box_literal(raw: str) -> list[list[float]]:
+    try:
+        return _coerce_box_list(ast.literal_eval(raw))
+    except Exception:
+        return []
+
+def _serialize_boxes(boxes: list[tuple[str, list[list[float]]]]) -> list[dict]:
+    serialized = []
+    for label, points_list in boxes:
+        for points in points_list:
+            if len(points) != 4:
+                continue
+            x1, y1, x2, y2 = points
+            serialized.append({
+                "label": label,
+                "x1": x1,
+                "y1": y1,
+                "x2": x2,
+                "y2": y2,
+            })
+    return serialized
+
+def _make_payload(text: str, done: bool, boxes: list[tuple[str, list[list[float]]]] | None = None, preview: str | None = None) -> dict:
+    payload = {"text": text, "done": done}
+    if boxes is not None:
+        payload["boxes"] = _serialize_boxes(boxes)
+    if preview:
+        payload["preview"] = preview
+    return payload
+
 def _extract_boxes_from_text(text: str) -> list[tuple[str, list[list[float]]]]:
     matches: list[tuple[str, list[list[float]]]] = []
-    
-    # 1. Match standalone <|det|> label [coords] <|/det|>
-    det_pattern = r'<\|det\|>\s*(.*?)\s*(\[\s*\d+,\s*\d+,\s*\d+,\s*\d+\s*\])\s*<\|/det\|>'
-    for label, box in re.findall(det_pattern, text):
-        if not box: continue
-        try:
-            parsed = eval(box)
-            if isinstance(parsed, (list, tuple)) and parsed:
-                if isinstance(parsed[0], (int, float)):
-                    parsed = [list(parsed)]
-                else:
-                    parsed = [list(item) for item in parsed if isinstance(item, (list, tuple))]
-                if parsed:
-                    matches.append((label.strip(), parsed))
-        except Exception:
-            pass
 
-    # 2. Match <|ref|> label <|/ref|> <|det|> [coords] <|/det|>
-    ref_pattern = r'<\|ref\|>(.*?)<\|/ref\|>\s*<\|det\|>\s*(\[\s*\d+,\s*\d+,\s*\d+,\s*\d+\s*\])\s*<\|/det\|>'
-    for label, box in re.findall(ref_pattern, text):
-        if not box: continue
-        try:
-            parsed = eval(box)
-            if isinstance(parsed, (list, tuple)) and parsed:
-                if isinstance(parsed[0], (int, float)):
-                    parsed = [list(parsed)]
-                else:
-                    parsed = [list(item) for item in parsed if isinstance(item, (list, tuple))]
-                if parsed:
-                    matches.append((label.strip(), parsed))
-        except Exception:
-            pass
+    # 1. Match <|ref|> label <|/ref|> <|det|> [coords] <|/det|>.
+    consumed_spans: list[tuple[int, int]] = []
+    ref_pattern = re.compile(r'<\|ref\|>(.*?)<\|/ref\|>\s*<\|det\|>\s*(.*?)\s*<\|/det\|>', re.DOTALL)
+    for match in ref_pattern.finditer(text):
+        label = match.group(1).strip()
+        box_content = match.group(2).strip()
+        points = _parse_box_literal(box_content)
+        if not points:
+            nested = re.match(r'^[A-Za-z_][\w-]*\s*(\[.*\])\s*$', box_content, re.DOTALL)
+            if nested:
+                points = _parse_box_literal(nested.group(1))
+        if points:
+            matches.append((label, points))
+            consumed_spans.append(match.span())
+
+    # 2. Match standalone <|det|> label [coords] <|/det|>.
+    det_pattern = re.compile(r'<\|det\|>\s*(.*?)\s*<\|/det\|>', re.DOTALL)
+    for match in det_pattern.finditer(text):
+        if any(match.start() >= start and match.end() <= end for start, end in consumed_spans):
+            continue
+        content = match.group(1).strip()
+        parsed = re.match(r'^([A-Za-z_][\w-]*)\s*(\[.*\])\s*$', content, re.DOTALL)
+        if not parsed:
+            continue
+        label, box_content = parsed.groups()
+        points = _parse_box_literal(box_content)
+        if points:
+            matches.append((label.strip(), points))
 
     return matches
 
@@ -267,10 +309,7 @@ def run_ocr(
                 if should_emit:
                     last_emit = now
                     last_text_len = len(accumulated)
-                    if preview:
-                        yield {"text": accumulated, "done": False, "preview": preview}
-                    else:
-                        yield {"text": accumulated, "done": False}
+                    yield _make_payload(accumulated, False, boxes if boxes else None, preview)
             except queue.Empty:
                 continue
                 
@@ -287,15 +326,17 @@ def run_ocr(
     full_text = _collect_output(out_dir)
 
     final_text = full_text if full_text else accumulated
+    raw_boxes = _extract_boxes_from_text(accumulated)
+    final_boxes = raw_boxes or _extract_boxes_from_text(final_text)
     final_preview = None
-    if _extract_boxes_from_text(final_text):
-        final_preview = _build_preview_image(path, final_text)
+    if final_boxes:
+        final_preview = _build_preview_image(path, accumulated if raw_boxes else final_text)
 
     if accumulated:
         if full_text:
-            yield {"text": full_text, "done": True, "preview": final_preview} if final_preview else {"text": full_text, "done": True}
+            yield _make_payload(full_text, True, final_boxes, final_preview)
         else:
-            yield {"text": accumulated, "done": True, "preview": final_preview} if final_preview else {"text": accumulated, "done": True}
+            yield _make_payload(accumulated, True, final_boxes, final_preview)
     else:
         if full_text:
             words = full_text.split()
@@ -303,12 +344,12 @@ def run_ocr(
             for i, word in enumerate(words):
                 acc += ("" if i == 0 else " ") + word
                 if i % 5 == 0:
-                    yield {"text": acc, "done": False, "preview": final_preview} if final_preview else {"text": acc, "done": False}
-            yield {"text": full_text, "done": True, "preview": final_preview} if final_preview else {"text": full_text, "done": True}
+                    yield _make_payload(acc, False, final_boxes, final_preview)
+            yield _make_payload(full_text, True, final_boxes, final_preview)
         else:
             if errors:
                 raise RuntimeError(f"Inference failed: {', '.join(errors)}")
-            yield {"text": "", "done": True}
+            yield _make_payload("", True, [])
 
 @app.api()
 def explode_pdf(pdf_file: FileData) -> dict:

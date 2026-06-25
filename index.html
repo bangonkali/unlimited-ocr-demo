@@ -413,7 +413,83 @@ window.scrollOutputBottom = () => {
 };
 
 // ── Overlay Mapping Logic ─────────────────────────────────────────────────────
-function drawBoxes(text, pageIndex = null) {
+function escapeSvgText(value) {
+  return String(value ?? '').replace(/[&<>]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[ch]));
+}
+
+function normalizeBox(box) {
+  if (!box) return null;
+
+  const coords = Array.isArray(box)
+    ? box.slice(0, 4).map(Number)
+    : [box.x1, box.y1, box.x2, box.y2].map(Number);
+
+  if (coords.length !== 4 || !coords.every(Number.isFinite)) return null;
+  return {
+    label: String(box.label ?? ''),
+    x1: coords[0],
+    y1: coords[1],
+    x2: coords[2],
+    y2: coords[3]
+  };
+}
+
+function boxesFromParsed(label, parsed) {
+  const boxes = [];
+  if (!Array.isArray(parsed)) return boxes;
+
+  const addBox = (candidate) => {
+    if (!Array.isArray(candidate) || candidate.length !== 4) return;
+    const coords = candidate.map(Number);
+    if (!coords.every(Number.isFinite)) return;
+    boxes.push({ label, x1: coords[0], y1: coords[1], x2: coords[2], y2: coords[3] });
+  };
+
+  if (parsed.length === 4 && parsed.every(value => typeof value === 'number')) {
+    addBox(parsed);
+  } else {
+    parsed.forEach(addBox);
+  }
+
+  return boxes;
+}
+
+function appendParsedBoxes(target, label, boxText) {
+  try {
+    const parsed = JSON.parse(boxText.trim());
+    boxesFromParsed(label, parsed).forEach(box => target.push(box));
+  } catch (e) {}
+}
+
+function parseBoxesFromText(text) {
+  const boxes = [];
+  const consumedRanges = [];
+
+  const refRegex = /<\|ref\|>([\s\S]*?)<\|\/ref\|>\s*<\|det\|>\s*([\s\S]*?)\s*<\|\/det\|>/g;
+  let match;
+  while ((match = refRegex.exec(text)) !== null) {
+      const label = match[1].trim();
+      const detContent = match[2].trim();
+      const nested = detContent.match(/^[A-Za-z_][\w-]*\s*(\[[\s\S]*\])\s*$/);
+      appendParsedBoxes(boxes, label, nested ? nested[1] : detContent);
+      consumedRanges.push([match.index, refRegex.lastIndex]);
+  }
+
+  const detRegex = /<\|det\|>\s*([\s\S]*?)\s*<\|\/det\|>/g;
+  while ((match = detRegex.exec(text)) !== null) {
+      const start = match.index;
+      const end = detRegex.lastIndex;
+      if (consumedRanges.some(([rangeStart, rangeEnd]) => start >= rangeStart && end <= rangeEnd)) continue;
+
+      const parsed = match[1].trim().match(/^([A-Za-z_][\w-]*)\s*(\[[\s\S]*\])\s*$/);
+      if (!parsed) continue;
+      appendParsedBoxes(boxes, parsed[1].trim(), parsed[2]);
+  }
+
+  return boxes;
+}
+
+function drawBoxes(text, pageIndex = null, boxesOverride = null) {
   let targetWrap, targetElement, svg;
   const key = pageIndex !== null ? `page-${pageIndex}` : 'single';
   
@@ -431,26 +507,13 @@ function drawBoxes(text, pageIndex = null) {
 
   if (!svg || !targetElement) return;
 
-  const boxes = [];
-  
-  const detRegex = /<\|det\|>\s*(.*?)\s*(\[\s*\d+,\s*\d+,\s*\d+,\s*\d+\s*\])\s*<\|\/det\|>/g;
-  let match;
-  while ((match = detRegex.exec(text)) !== null) {
-      try {
-          const coords = JSON.parse(match[2]);
-          boxes.push({ label: match[1].trim(), x1: coords[0], y1: coords[1], x2: coords[2], y2: coords[3] });
-      } catch (e) {}
-  }
-  
-  const refRegex = /<\|ref\|>(.*?)<\|\/ref\|>\s*<\|det\|>\s*(\[\s*\d+,\s*\d+,\s*\d+,\s*\d+\s*\])\s*<\|\/det\|>/g;
-  while ((match = refRegex.exec(text)) !== null) {
-      try {
-          const coords = JSON.parse(match[2]);
-          boxes.push({ label: match[1].trim(), x1: coords[0], y1: coords[1], x2: coords[2], y2: coords[3] });
-      } catch (e) {}
-  }
+  const boxes = Array.isArray(boxesOverride)
+      ? boxesOverride.map(normalizeBox).filter(Boolean)
+      : parseBoxesFromText(text);
 
-  if (boxes.length > 0) {
+  if (Array.isArray(boxesOverride)) {
+      sessionBoxes[key] = boxes;
+  } else if (boxes.length > 0) {
       sessionBoxes[key] = boxes;
   }
   
@@ -473,7 +536,7 @@ function drawBoxes(text, pageIndex = null) {
 
       svgContent += `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="rgba(255,107,53,0.12)" stroke="var(--accent)" stroke-width="2"></rect>`;
       if (box.label) {
-          svgContent += `<text x="${x}" y="${Math.max(0, y - 6)}" fill="var(--accent)" font-family="monospace" font-weight="600" font-size="18" text-anchor="start">${box.label}</text>`;
+          svgContent += `<text x="${x}" y="${Math.max(0, y - 6)}" fill="var(--accent)" font-family="monospace" font-weight="600" font-size="18" text-anchor="start">${escapeSvgText(box.label)}</text>`;
       }
   });
   svg.innerHTML = svgContent;
@@ -603,10 +666,12 @@ async function runSingleImage(ocrDiv, prompt, mode, useNgram) {
           throw new Error(msg.message || "Backend rejected request. Please check arguments.");
       }
       if (msg.type === 'data') {
-        const chunk = msg.data?.[0]?.text ?? msg.data?.[0] ?? '';
+        const payload = msg.data?.[0];
+        const chunk = payload && typeof payload === 'object' ? (payload.text ?? '') : (payload ?? '');
+        const boxes = payload && typeof payload === 'object' && Array.isArray(payload.boxes) ? payload.boxes : null;
         finalText = chunk;
         ocrDiv.textContent = chunk;
-        drawBoxes(finalText, null);
+        drawBoxes(finalText, null, boxes);
         window.scrollOutputBottom();
       }
       if (msg.type === 'status' && msg.stage === 'complete') break;
@@ -685,12 +750,14 @@ async function runPDF(ocrDiv, prompt, mode, useNgram) {
         }
         
         if (msg.type === 'data') {
-          pageText = msg.data?.[0]?.text ?? msg.data?.[0] ?? '';
+          const payload = msg.data?.[0];
+          pageText = payload && typeof payload === 'object' ? (payload.text ?? '') : (payload ?? '');
+          const boxes = payload && typeof payload === 'object' && Array.isArray(payload.boxes) ? payload.boxes : null;
           slot.style.color = 'var(--text-primary)';
           slot.innerHTML   = '';
           slot.textContent = pageText;
           
-          drawBoxes(pageText, i);
+          drawBoxes(pageText, i, boxes);
           window.scrollOutputBottom();
         }
         if (msg.type === 'status' && msg.stage === 'complete') break;
