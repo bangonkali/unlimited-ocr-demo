@@ -1,6 +1,10 @@
-[![Unlimited OCR demo review video](https://img.youtube.com/vi/QkheFFBIXUU/0.jpg)](https://www.youtube.com/watch?v=QkheFFBIXUU)
-
 # Unlimited OCR Demo
+
+<p align="center">
+  <a href="https://www.youtube.com/watch?v=QkheFFBIXUU">
+    <img src="https://img.youtube.com/vi/QkheFFBIXUU/0.jpg" alt="Unlimited OCR demo review video" width="720" />
+  </a>
+</p>
 
 This Gradio demo provides an interactive interface for the Unlimited OCR model from Baidu. It is an improved version of the original Hugging Face Space demo at [https://huggingface.co/spaces/baidu/Unlimited-OCR](https://huggingface.co/spaces/baidu/Unlimited-OCR), with a more polished experience for streaming OCR output, live preview annotations, and PDF processing.
 
